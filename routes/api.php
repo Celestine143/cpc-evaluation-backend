@@ -19,13 +19,9 @@ Route::get('/debug/sync-instructors', function () {
     $instructors = Instructor::all();
     foreach ($instructors as $instructor) {
         $existingUser = User::where('id_number', $instructor->id_number)->first();
+        $hashedPassword = Hash::make('password123'); // Reset all to known password for testing
+        
         if (!$existingUser) {
-            $hashedPassword = $instructor->password;
-            // If instructor's password is not hashed, hash a default
-            if (strlen($instructor->password) < 20) {
-                $hashedPassword = Hash::make('password123'); // Default password
-            }
-            
             User::create([
                 'name' => $instructor->name,
                 'id_number' => $instructor->id_number,
@@ -34,10 +30,14 @@ Route::get('/debug/sync-instructors', function () {
                 'course' => $instructor->course,
             ]);
             $count++;
+        } else {
+            // Update existing user's password to known password
+            $existingUser->password = $hashedPassword;
+            $existingUser->save();
         }
     }
 
-    return response()->json(['message' => "Synced $count instructors to users!"]);
+    return response()->json(['message' => "Synced $count instructors to users! All have password: password123"]);
 });
 
 // Debug: Show all instructors and users
@@ -46,6 +46,18 @@ Route::get('/debug/all', function () {
         'instructors' => Instructor::all()->toArray(),
         'users' => User::all()->toArray(),
     ]);
+});
+
+// Debug: Create a test user manually
+Route::get('/debug/create-test-user', function () {
+    $user = User::create([
+        'name' => 'Test Teacher',
+        'id_number' => 'test123',
+        'password' => Hash::make('password123'),
+        'role' => 'teacher',
+        'course' => 'BSIT',
+    ]);
+    return response()->json(['message' => 'Test user created!', 'user' => $user]);
 });
 
 // Public

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Models\Instructor;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -16,19 +17,45 @@ class AuthController extends Controller
             'password'  => 'required|string',
         ]);
 
-        Log::info('Login attempt: ', ['id_number' => $request->id_number]);
+        Log::info('Login attempt: ', [
+            'id_number' => $request->id_number
+        ]);
 
+        // Check users table first
         $user = User::where('id_number', $request->id_number)->first();
 
-        Log::info('Found user: ', ['user' => $user ? $user->toArray() : null]);
-
+        // If no user found, check instructors table!
         if (!$user) {
-            return response()->json(['message' => 'ID not found'], 401);
+            Log::info('No user found, checking instructors table');
+            $instructor = Instructor::where('id_number', $request->id_number)->first();
+            
+            if ($instructor) {
+                Log::info('Found instructor, creating user record');
+                // Create user record from instructor
+                $user = User::create([
+                    'name'       => $instructor->name,
+                    'id_number'  => $instructor->id_number,
+                    'password'   => Hash::make('password123'), // Default password for synced instructors
+                    'role'       => 'teacher',
+                    'course'     => $instructor->course,
+                ]);
+            }
         }
 
+        // Still no user found?
+        if (!$user) {
+            Log::error('ID not found in either table');
+            return response()->json([
+                'message' => 'ID not found',
+                'available_user_ids' => User::all('id_number')->pluck('id_number')->toArray(),
+                'available_instructor_ids' => Instructor::all('id_number')->pluck('id_number')->toArray()
+            ], 401);
+        }
+
+        // Check password
         if (!Hash::check($request->password, $user->password)) {
             Log::error('Password check failed for user: ', ['id_number' => $request->id_number]);
-            return response()->json(['message' => 'Invalid credentials'], 401);
+            return response()->json(['message' => 'Invalid credentials (try password: password123)'], 401);
         }
 
         $token = $user->createToken('auth_token')->plainTextToken;
@@ -82,19 +109,38 @@ class AuthController extends Controller
         return response()->json(['message' => 'Logged out']);
     }
     public function forgotPassword(Request $request)
-{
-    $request->validate(['id_number' => 'required|string']);
+    {
+        $request->validate(['id_number' => 'required|string']);
 
-    $user = User::where('id_number', $request->id_number)->first();
+        $user = User::where('id_number', $request->id_number)->first();
+        
+        // If no user, check instructors table and create user if needed
+        if (!$user) {
+            $instructor = Instructor::where('id_number', $request->id_number)->first();
+            if ($instructor) {
+                // Create user record
+                $user = User::create([
+                    'name'       => $instructor->name,
+                    'id_number'  => $instructor->id_number,
+                    'password'   => Hash::make('password123'),
+                    'role'       => 'teacher',
+                    'course'     => $instructor->course,
+                ]);
+            }
+        }
 
-    if (!$user) {
-        return response()->json(['message' => 'ID number not found.'], 404);
+        if (!$user) {
+            return response()->json([
+                'message' => 'ID number not found.',
+                'available_user_ids' => User::all('id_number')->pluck('id_number')->toArray(),
+                'available_instructor_ids' => Instructor::all('id_number')->pluck('id_number')->toArray()
+            ], 404);
+        }
+
+        return response()->json(['message' => 'Identity confirmed.'], 200);
     }
 
-    return response()->json(['message' => 'Identity confirmed.'], 200);
-}
-
-public function resetPassword(Request $request)
+    public function resetPassword(Request $request)
     {
         $request->validate([
             'id_number' => 'required|string',
@@ -102,9 +148,28 @@ public function resetPassword(Request $request)
         ]);
 
         $user = User::where('id_number', $request->id_number)->first();
+        
+        // If no user, check instructors table and create user if needed
+        if (!$user) {
+            $instructor = Instructor::where('id_number', $request->id_number)->first();
+            if ($instructor) {
+                // Create user record
+                $user = User::create([
+                    'name'       => $instructor->name,
+                    'id_number'  => $instructor->id_number,
+                    'password'   => Hash::make('password123'),
+                    'role'       => 'teacher',
+                    'course'     => $instructor->course,
+                ]);
+            }
+        }
 
         if (!$user) {
-            return response()->json(['message' => 'ID number not found.'], 404);
+            return response()->json([
+                'message' => 'ID number not found.',
+                'available_user_ids' => User::all('id_number')->pluck('id_number')->toArray(),
+                'available_instructor_ids' => Instructor::all('id_number')->pluck('id_number')->toArray()
+            ], 404);
         }
 
         $user->update(['password' => Hash::make($request->password)]);
