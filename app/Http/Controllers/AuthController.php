@@ -176,4 +176,59 @@ class AuthController extends Controller
 
         return response()->json(['message' => 'Password updated successfully.']);
     }
+
+    // Admin: Get all students
+    public function getAllStudents(Request $request)
+    {
+        if ($request->user() && $request->user()->role !== 'admin') {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $students = User::where('role', 'student')->get();
+        return response()->json($students, 200);
+    }
+
+    // Admin: Add new student
+    public function addStudent(Request $request)
+    {
+        if ($request->user() && $request->user()->role !== 'admin') {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'name'       => 'required|string|max:255',
+            'id_number'  => 'required|string|unique:users,id_number',
+            'password'   => 'required|string|min:6',
+            'course'     => 'required|string',
+            'year_level' => 'required|string',
+            'section'    => 'required|string',
+        ]);
+
+        $user = User::create([
+            'name'       => $validated['name'],
+            'id_number'  => $validated['id_number'],
+            'password'   => Hash::make($validated['password']),
+            'role'       => 'student',
+            'course'     => strtoupper(trim($validated['course'])),
+            'year_level' => $validated['year_level'],
+            'section'    => $validated['section'],
+        ]);
+
+        return response()->json(['message' => 'Student added successfully', 'user' => $user], 201);
+    }
+
+    // Admin: Delete student
+    public function deleteStudent(Request $request, $id)
+    {
+        if ($request->user() && $request->user()->role !== 'admin') {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $user = User::findOrFail($id);
+        if ($user->role !== 'student') {
+            return response()->json(['message' => 'Only students can be deleted here'], 400);
+        }
+        $user->delete();
+        return response()->json(['message' => 'Student deleted successfully']);
+    }
 }

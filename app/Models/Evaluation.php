@@ -17,5 +17,9 @@ class Evaluation extends Model
         'respect',
         'communication',
         'leadership',
+        'clarity',
+        'participation',
+        'feedback',
+        'motivation',
     ];
 }

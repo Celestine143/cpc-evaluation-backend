@@ -9,13 +9,24 @@ use Illuminate\Support\Facades\Log;
 
 class EvaluationController extends Controller
 {
+    // Helper function to normalize course names consistently
+    private function normalizeCourse($courseStr)
+    {
+        $clean = strtolower(str_replace([' ', '-', '_'], '', $courseStr ?? ''));
+        if ($clean === 'bsit' || $clean === 'bachelorofscienceininformationtechnology') return 'bsit';
+        if ($clean === 'hm' || $clean === 'hospitalitymanagement') return 'hm';
+        if ($clean === 'bsed' || $clean === 'bachelorofsecondaryeducation') return 'bsed';
+        if ($clean === 'beed' || $clean === 'bachelorofelementaryeducation') return 'beed';
+        return $clean;
+    }
+
     // 1. Existing method to save evaluations
     public function submitEvaluation(Request $request) 
     {
         // Accept both numeric ID and id_number for teacher_id for backward compatibility
         $validated = $request->validate([
             'teacher_id'     => 'required', // Can be either numeric (instructor.id) or string (instructor.id_number)
-            'type'           => 'nullable|in:peer,student',
+            'type'           => 'nullable|in:teacher,student',
             'rating'         => 'nullable|integer|min:1|max:5',
             'comments'       => 'nullable|string',
             'evaluator_name' => 'nullable|string',
@@ -44,7 +55,7 @@ class EvaluationController extends Controller
         }
 
         // Determine type from user role if not provided
-        $type = $validated['type'] ?? ($request->user()->role === 'teacher' ? 'peer' : 'student');
+        $type = $validated['type'] ?? ($request->user()->role === 'teacher' ? 'teacher' : 'student');
 
         // Calculate average rating if not provided
         $ratingValues = [];
@@ -76,10 +87,14 @@ class EvaluationController extends Controller
                 'rating'         => $averageScore,
                 'average_score'  => $averageScore,
                 'comments'       => $comments,
-                'evaluator_name' => $validated['evaluator_name'] ?? $request->user()->name,
-                'respect'        => $validated['respect'],
-                'communication'  => $validated['communication'],
-                'leadership'     => $validated['leadership'],
+                'evaluator_name' => 'Anonymously',
+                'respect'        => $validated['respect'] ?? null,
+                'communication'  => $validated['communication'] ?? null,
+                'leadership'     => $validated['leadership'] ?? null,
+                'clarity'        => $validated['clarity'] ?? null,
+                'participation'  => $validated['participation'] ?? null,
+                'feedback'       => $validated['feedback'] ?? null,
+                'motivation'     => $validated['motivation'] ?? null,
             ]);
 
             return response()->json(['message' => 'Evaluation submitted successfully!'], 201);
@@ -123,13 +138,13 @@ class EvaluationController extends Controller
                 return response()->json(['message' => 'Student profile or course not found'], 404);
             }
 
-            $targetCourse = strtoupper(str_replace(' ', '', $user->course));
+            $targetCourse = $this->normalizeCourse($user->course);
 
             $instructors = Instructor::where('is_hidden', false)
                 ->get()
                 ->filter(function ($instructor) use ($targetCourse) {
-                    $instCourse = strtoupper(str_replace(' ', '', $instructor->course));
-                    return str_contains($instCourse, $targetCourse) || str_contains($targetCourse, $instCourse);
+                    $instCourse = $this->normalizeCourse($instructor->course);
+                    return $targetCourse === $instCourse;
                 })->values();
 
             return response()->json($instructors, 200);

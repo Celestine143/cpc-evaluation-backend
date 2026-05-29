@@ -77,6 +77,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/admin/add-instructor', [InstructorController::class, 'addInstructor']);
     Route::delete('/admin/teachers/{id}', [InstructorController::class, 'deleteTeacher']);
 
+    // Admin: student management
+    Route::get('/admin/students', [AuthController::class, 'getAllStudents']);
+    Route::post('/admin/add-student', [AuthController::class, 'addStudent']);
+    Route::delete('/admin/students/{id}', [AuthController::class, 'deleteStudent']);
+
     // Evaluations
     Route::post('/evaluations', [EvaluationController::class, 'submitEvaluation']);
     Route::get('/evaluations/{teacherId}', [EvaluationController::class, 'getTeacherEvaluations']);
