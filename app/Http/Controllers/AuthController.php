@@ -5,166 +5,110 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\Log;
 
-class AuthController extends Controller 
+class AuthController extends Controller
 {
-    // 1. LOGIN
-    public function login(Request $request) 
+    public function login(Request $request)
     {
         $request->validate([
             'id_number' => 'required|string',
-            'password' => 'required|string',
+            'password'  => 'required|string',
         ]);
+
+        Log::info('Login attempt: ', ['id_number' => $request->id_number]);
 
         $user = User::where('id_number', $request->id_number)->first();
 
-        if (!$user || !Hash::check($request->password, $user->password)) {
-            return response()->json(['message' => 'Invalid ID or Password'], 401);
+        Log::info('Found user: ', ['user' => $user ? $user->toArray() : null]);
+
+        if (!$user) {
+            return response()->json(['message' => 'ID not found'], 401);
+        }
+
+        if (!Hash::check($request->password, $user->password)) {
+            Log::error('Password check failed for user: ', ['id_number' => $request->id_number]);
+            return response()->json(['message' => 'Invalid credentials'], 401);
         }
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
+        Log::info('Login successful: ', ['id_number' => $request->id_number]);
+
         return response()->json([
-            'message' => 'Login successful',
-            'user' => $user,
-            'token' => $token
-        ], 200);
+            'token' => $token,
+            'user'  => [
+                'id'         => $user->id,
+                'name'       => $user->name,
+                'id_number'  => $user->id_number,
+                'role'       => $user->role,
+                'course'     => $user->course,
+                'year_level' => $user->year_level,
+                'section'    => $user->section,
+            ],
+        ]);
     }
 
-    // 2. STUDENT REGISTRATION
-    public function register(Request $request) 
+    public function register(Request $request)
     {
         $validated = $request->validate([
-            'name'      => 'required|string',
-            'id_number' => 'required|string|unique:users,id_number',
-            'password'  => 'required|string|min:6',
-            'course'    => 'nullable|string',
-            'year_level'=> 'nullable|string',
-            'section'   => 'nullable|string',
+            'name'       => 'required|string|max:255',
+            'id_number'  => 'required|string|unique:users,id_number',
+            'password'   => 'required|string|min:6',
+            'role'       => 'nullable|string|in:admin,teacher,student',
+            'course'     => 'nullable|string',
+            'year_level' => 'nullable|string',
+            'section'    => 'nullable|string',
         ]);
 
         $user = User::create([
             'name'       => $validated['name'],
             'id_number'  => $validated['id_number'],
             'password'   => Hash::make($validated['password']),
+            'role'       => $validated['role'] ?? 'student',
             'course'     => $validated['course'] ?? null,
             'year_level' => $validated['year_level'] ?? null,
             'section'    => $validated['section'] ?? null,
-            'role'       => 'student',
         ]);
 
-        return response()->json(['message' => 'Registered successfully', 'user' => $user], 201);
+        $token = $user->createToken('auth_token')->plainTextToken;
+
+        return response()->json(['token' => $token, 'user' => $user], 201);
     }
 
-    // 3. ADMIN: CREATE USER (Teacher/Admin)
-    public function createUser(Request $request) 
-    {
-        if (!$request->expectsJson()) {
-            return response()->json(['message' => 'Invalid Request Format'], 406);
-        }
-
-        if (!$request->user() || $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Unauthorized: Admin access required'], 403);
-        }
-        
-        $validated = $request->validate([
-            'name'      => 'required|string',
-            'id_number' => 'required|string|unique:users,id_number',
-            'password'  => 'required|string|min:6',
-            'role'      => ['required', Rule::in(['teacher', 'admin'])],
-        ]);
-
-        $user = User::create([
-            'name'      => $validated['name'],
-            'id_number' => $validated['id_number'],
-            'password'  => Hash::make($validated['password']),
-            'role'      => $validated['role'],
-        ]);
-
-        return response()->json(['message' => 'User created successfully', 'user' => $user], 201);
-    }
-
-    // 4. ADMIN: DELETE USER
-    public function deleteUser(Request $request, $id)
-    {
-        if (!$request->user() || $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
-        $user = User::findOrFail($id);
-        $user->delete();
-
-        return response()->json(['message' => 'User deleted successfully'], 200);
-    }
-
-    // 5. GET STUDENTS
-    public function getStudents(Request $request) 
-    {
-        if (!$request->user() || !in_array($request->user()->role, ['admin', 'teacher'])) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-        return response()->json(User::where('role', 'student')->get(), 200);
-    }
-
-    // 6. GET TEACHERS
-    public function getTeachers(Request $request) 
-    {
-        if (!$request->user() || $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-        return response()->json(User::where('role', 'teacher')->get(), 200);
-    }
-
-    // 7. ADMIN: UPDATE USER
-    public function updateUser(Request $request, $id) 
-    {
-        if (!$request->user() || $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
-        $user = User::findOrFail($id);
-        $validated = $request->validate([
-            'name'      => 'sometimes|string',
-            'id_number' => 'sometimes|string|unique:users,id_number,' . $id,
-            'role'      => ['sometimes', Rule::in(['teacher', 'admin', 'student'])],
-            'password'  => 'sometimes|min:6'
-        ]);
-
-        if (isset($validated['password'])) {
-            $validated['password'] = Hash::make($validated['password']);
-        }
-
-        $user->update($validated);
-        return response()->json(['message' => 'User updated successfully', 'user' => $user], 200);
-    }
-
-    // 8. FORGOT PASSWORD
-    public function forgotPassword(Request $request)
-    {
-        $request->validate(['id_number' => 'required|exists:users,id_number']);
-        return response()->json(['message' => 'Identity verified.'], 200);
-    }
-
-    // 9. RESET PASSWORD
-    public function resetPassword(Request $request)
-    {
-        $request->validate([
-            'id_number' => 'required|exists:users,id_number',
-            'password'  => 'required|min:6'
-        ]);
-
-        $user = User::where('id_number', $request->id_number)->firstOrFail();
-        $user->password = Hash::make($request->password);
-        $user->save();
-
-        return response()->json(['message' => 'Password reset successfully!'], 200);
-    }
-
-    // 10. LOGOUT
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
-        return response()->json(['message' => 'Logged out successfully'], 200);
+        return response()->json(['message' => 'Logged out']);
+    }
+    public function forgotPassword(Request $request)
+{
+    $request->validate(['id_number' => 'required|string']);
+
+    $user = User::where('id_number', $request->id_number)->first();
+
+    if (!$user) {
+        return response()->json(['message' => 'ID number not found.'], 404);
+    }
+
+    return response()->json(['message' => 'Identity confirmed.'], 200);
+}
+
+public function resetPassword(Request $request)
+    {
+        $request->validate([
+            'id_number' => 'required|string',
+            'password'  => 'required|string|min:6',
+        ]);
+
+        $user = User::where('id_number', $request->id_number)->first();
+
+        if (!$user) {
+            return response()->json(['message' => 'ID number not found.'], 404);
+        }
+
+        $user->update(['password' => Hash::make($request->password)]);
+
+        return response()->json(['message' => 'Password updated successfully.']);
     }
 }

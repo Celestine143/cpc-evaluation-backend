@@ -1,38 +1,74 @@
 <?php
 
+use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EvaluationController;
-use App\Http\Controllers\InstructorController; // 1. ADD THIS LINE
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\InstructorController;
+use App\Models\User;
+use App\Models\Instructor;
+use Illuminate\Support\Facades\Hash;
 
-// --- PUBLIC ROUTES ---
-Route::post('/register', [AuthController::class, 'register']);
+// Debug: List all users
+Route::get('/debug/users', function () {
+    return response()->json(User::all()->toArray());
+});
+
+// Debug: Sync all instructors to users (creates User records for existing Instructors)
+Route::get('/debug/sync-instructors', function () {
+    $count = 0;
+    $instructors = Instructor::all();
+    foreach ($instructors as $instructor) {
+        $existingUser = User::where('id_number', $instructor->id_number)->first();
+        if (!$existingUser) {
+            $hashedPassword = $instructor->password;
+            // If instructor's password is not hashed, hash a default
+            if (strlen($instructor->password) < 20) {
+                $hashedPassword = Hash::make('password123'); // Default password
+            }
+            
+            User::create([
+                'name' => $instructor->name,
+                'id_number' => $instructor->id_number,
+                'password' => $hashedPassword,
+                'role' => 'teacher',
+                'course' => $instructor->course,
+            ]);
+            $count++;
+        }
+    }
+
+    return response()->json(['message' => "Synced $count instructors to users!"]);
+});
+
+// Debug: Show all instructors and users
+Route::get('/debug/all', function () {
+    return response()->json([
+        'instructors' => Instructor::all()->toArray(),
+        'users' => User::all()->toArray(),
+    ]);
+});
+
+// Public
 Route::post('/login', [AuthController::class, 'login']);
-
-// --- PASSWORD RESET ROUTES ---
+Route::post('/register', [AuthController::class, 'register']);
 Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
 Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 
-// --- PROTECTED ROUTES (Requires Sanctum Token) ---
+// Protected
 Route::middleware('auth:sanctum')->group(function () {
-    
-    // Auth Management
     Route::post('/logout', [AuthController::class, 'logout']);
 
-    // --- ADMIN ONLY ROUTES ---
-    Route::post('/admin/create-user', [AuthController::class, 'createUser']);
-    Route::delete('/admin/delete-user/{id}', [AuthController::class, 'deleteUser']);
-    Route::put('/admin/update-user/{id}', [AuthController::class, 'updateUser']);
-    
-    // --- DATA RETRIEVAL (Admin/Teacher) ---
-    Route::get('/students', [AuthController::class, 'getStudents']);
-    Route::get('/teachers', [AuthController::class, 'getTeachers']);
+    // Teachers list (for student dashboard)
+    Route::get('/teachers', [EvaluationController::class, 'getAllTeachers']);
 
-    // --- EVALUATION ROUTES ---
-    Route::post('/evaluate', [EvaluationController::class, 'submitEvaluation']);
-    Route::get('/teacher/evaluations', [EvaluationController::class, 'getTeacherEvaluations']);
+    // Admin: instructor management
+    Route::post('/admin/add-instructor', [InstructorController::class, 'addInstructor']);
+    Route::delete('/admin/teachers/{id}', [InstructorController::class, 'deleteTeacher']);
 
-    // --- DYNAMIC INSTRUCTOR RETRIEVAL ---
-    // This allows students to fetch only their department's instructors
-    Route::get('/instructors', [InstructorController::class, 'getInstructorsForStudent']); 
+    // Evaluations
+    Route::post('/evaluations', [EvaluationController::class, 'submitEvaluation']);
+    Route::get('/evaluations/{teacherId}', [EvaluationController::class, 'getTeacherEvaluations']);
+    Route::get('/my-evaluations', [EvaluationController::class, 'getMyEvaluations']);
+    Route::delete('/evaluations/{evaluationId}', [EvaluationController::class, 'deleteEvaluation']);
+    Route::get('/my-teacher-evaluations', [EvaluationController::class, 'getMyTeacherEvaluations']);
 });

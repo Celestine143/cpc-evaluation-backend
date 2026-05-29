@@ -3,36 +3,168 @@
 namespace App\Http\Controllers;
 
 use App\Models\Evaluation;
+use App\Models\Instructor;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class EvaluationController extends Controller
 {
-    // Submit an evaluation
+    // 1. Existing method to save evaluations
     public function submitEvaluation(Request $request) 
     {
+        // Accept both numeric ID and id_number for teacher_id for backward compatibility
         $validated = $request->validate([
-            'teacher_id' => 'required|exists:users,id',
-            'rating'     => 'required|integer|min:1|max:5',
-            'comments'   => 'nullable|string',
+            'teacher_id'     => 'required', // Can be either numeric (instructor.id) or string (instructor.id_number)
+            'type'           => 'nullable|in:peer,student',
+            'rating'         => 'nullable|integer|min:1|max:5',
+            'comments'       => 'nullable|string',
+            'evaluator_name' => 'nullable|string',
+            'respect'        => 'nullable|integer|min:1|max:5',
+            'communication'  => 'nullable|integer|min:1|max:5',
+            'leadership'     => 'nullable|integer|min:1|max:5',
+            'clarity'        => 'nullable|integer|min:1|max:5',
+            'participation'  => 'nullable|integer|min:1|max:5',
+            'feedback'       => 'nullable|integer|min:1|max:5',
+            'motivation'     => 'nullable|integer|min:1|max:5',
+            'strengths'      => 'nullable|string',
+            'improvement'    => 'nullable|string',
+            'recommend'      => 'nullable|string',
+            'manages_time'   => 'nullable|string',
+            'approachable'   => 'nullable|string',
+            'like_most'      => 'nullable|string',
         ]);
 
-        Evaluation::create([
-            'student_id' => $request->user()->id,
-            'teacher_id' => $validated['teacher_id'],
-            'rating'     => $validated['rating'],
-            'comments'   => $validated['comments'],
-        ]);
+        // Find instructor by either id or id_number
+        $instructor = is_numeric($validated['teacher_id']) 
+            ? Instructor::find($validated['teacher_id']) 
+            : Instructor::where('id_number', $validated['teacher_id'])->first();
 
-        return response()->json(['message' => 'Evaluation submitted successfully!'], 201);
-    }
-
-    // View anonymous evaluations (Teacher only)
-    public function getTeacherEvaluations(Request $request) 
-    {
-        if ($request->user()->role !== 'teacher') {
-            return response()->json(['message' => 'Unauthorized'], 403);
+        if (!$instructor) {
+            return response()->json(['message' => 'Instructor not found'], 404);
         }
 
-        return response()->json(Evaluation::where('teacher_id', $request->user()->id)->get(), 200);
+        // Determine type from user role if not provided
+        $type = $validated['type'] ?? ($request->user()->role === 'teacher' ? 'peer' : 'student');
+
+        // Calculate average rating if not provided
+        $ratingValues = [];
+        foreach (['rating', 'respect', 'communication', 'leadership', 'clarity', 'participation', 'feedback', 'motivation'] as $field) {
+            if (isset($validated[$field]) && $validated[$field] > 0) {
+                $ratingValues[] = $validated[$field];
+            }
+        }
+        $averageScore = !empty($ratingValues) 
+            ? array_sum($ratingValues) / count($ratingValues) 
+            : ($validated['rating'] ?? 3);
+
+        // Build comments string from feedback fields if comments not provided
+        $commentsParts = [];
+        if (!empty($validated['strengths'])) $commentsParts[] = "Strengths: " . $validated['strengths'];
+        if (!empty($validated['improvement'])) $commentsParts[] = "Areas for Improvement: " . $validated['improvement'];
+        if (!empty($validated['recommend'])) $commentsParts[] = "Recommend: " . $validated['recommend'];
+        if (!empty($validated['manages_time'])) $commentsParts[] = "Manages Time: " . $validated['manages_time'];
+        if (!empty($validated['approachable'])) $commentsParts[] = "Approachable: " . $validated['approachable'];
+        if (!empty($validated['like_most'])) $commentsParts[] = "Liked Most: " . $validated['like_most'];
+        
+        $comments = $validated['comments'] ?? implode('; ', $commentsParts);
+
+        try {
+            Evaluation::create([
+                'evaluator_id'   => $request->user()->id,
+                'teacher_id'     => $instructor->id,
+                'type'           => $type,
+                'rating'         => $averageScore,
+                'average_score'  => $averageScore,
+                'comments'       => $comments,
+                'evaluator_name' => $validated['evaluator_name'] ?? $request->user()->name,
+                'respect'        => $validated['respect'],
+                'communication'  => $validated['communication'],
+                'leadership'     => $validated['leadership'],
+            ]);
+
+            return response()->json(['message' => 'Evaluation submitted successfully!'], 201);
+            
+        } catch (\Exception $e) {
+            Log::error('Evaluation Save Error: ' . $e->getMessage());
+            return response()->json(['message' => 'Database error: ' . $e->getMessage()], 500);
+        }
+    }
+
+    // 2. New method to fetch evaluations for a specific teacher
+    public function getTeacherEvaluations($teacherId)
+    {
+        // Find the instructor by their ID number
+        $instructor = Instructor::where('id_number', $teacherId)->first();
+
+        if (!$instructor) {
+            return response()->json(['message' => 'Teacher not found'], 404);
+        }
+
+        // Get all evaluations for this teacher
+        $evaluations = Evaluation::where('teacher_id', $instructor->id)->get();
+
+        return response()->json($evaluations);
+    }
+
+    // 3. Get all teachers for student/admin dashboard
+    public function getAllTeachers(Request $request)
+    {
+        try {
+            $user = $request->user();
+            
+            if ($user->role === 'admin') {
+                // Return all instructors for admin
+                $instructors = Instructor::all();
+                return response()->json($instructors, 200);
+            }
+
+            // For students, return only visible, course-matching instructors
+            if (empty($user->course)) {
+                return response()->json(['message' => 'Student profile or course not found'], 404);
+            }
+
+            $targetCourse = strtoupper(str_replace(' ', '', $user->course));
+
+            $instructors = Instructor::where('is_hidden', false)
+                ->get()
+                ->filter(function ($instructor) use ($targetCourse) {
+                    $instCourse = strtoupper(str_replace(' ', '', $instructor->course));
+                    return str_contains($instCourse, $targetCourse) || str_contains($targetCourse, $instCourse);
+                })->values();
+
+            return response()->json($instructors, 200);
+        } catch (\Exception $e) {
+            Log::error('Error fetching teachers: ' . $e->getMessage());
+            return response()->json(['message' => 'Server error occurred'], 500);
+        }
+    }
+
+    // 4. Get evaluations submitted by current user
+    public function getMyEvaluations(Request $request)
+    {
+        $evaluations = Evaluation::where('evaluator_id', $request->user()->id)->get();
+        return response()->json($evaluations);
+    }
+
+    // 5. Delete an evaluation
+    public function deleteEvaluation($evaluationId)
+    {
+        $evaluation = Evaluation::findOrFail($evaluationId);
+        $evaluation->delete();
+        return response()->json(['message' => 'Evaluation deleted successfully']);
+    }
+
+    // 6. Get evaluations for current teacher
+    public function getMyTeacherEvaluations(Request $request)
+    {
+        $user = $request->user();
+        $instructor = Instructor::where('id_number', $user->id_number)->first();
+        
+        if (!$instructor) {
+            return response()->json(['message' => 'Teacher not found'], 404);
+        }
+
+        $evaluations = Evaluation::where('teacher_id', $instructor->id)->get();
+        return response()->json($evaluations);
     }
 }

@@ -11,8 +11,10 @@ return new class extends Migration
         Schema::create('instructors', function (Blueprint $table) {
             $table->id();
             $table->string('name');
+            $table->string('password');
             $table->string('subject'); 
             $table->string('course'); 
+            $table->string('id_number')->unique(); // Ensure this is unique to prevent duplicates
             $table->timestamps();
         });
     }
